@@ -1,0 +1,103 @@
+---
+syntax: sh
+tags: [ ai, coding-agent, cli, omp, oh-my-pi ]
+---
+# Command omp
+
+## What does this command do:
+
+AI terminal coding agent, a fork of pi (project name: oh-my-pi)
+
+## Installed from
+
+For Fedora install using:
+```
+# release binary to ~/.local/bin (check the SHA-256 on the GitHub release page)
+curl -sSfL https://github.com/can1357/oh-my-pi/releases/latest/download/omp-linux-x64 -o ~/.local/bin/omp && chmod +x ~/.local/bin/omp
+```
+For Raspberry Pi install using: not installed (host not selected)
+For Mac install using: `brew install can1357/tap/omp`
+For Mac container (Fedora Linux, ARM/aarch64) install using: not installed (host not selected)
+
+## Command path
+
+For Fedora run: `~/.local/bin/omp`
+For Raspberry Pi run: n/a
+For Mac run: `/opt/homebrew/bin/omp`
+For Mac container run: n/a
+
+## Command documentation
+
+Docs can be found at https://github.com/can1357/oh-my-pi
+
+## Command options
+
+# Start the interactive TUI
+omp
+
+# Interactive with an initial prompt (prefix files with @)
+omp "List all .ts files in src/"
+omp @prompt.md "Summarise this"
+
+# Non-interactive (headless) - process prompt and exit
+omp -p "List all .ts files in src/"
+
+# Continue the previous session / resume one (picker if no id)
+omp -c
+omp -r <id-prefix>
+
+# Choose models (fuzzy match), or per-role models
+omp --model opus
+omp --smol <model> --slow <model> --plan <model>
+
+# Set thinking level: off|minimal|low|medium|high|xhigh|max|persistent|auto
+omp --thinking high
+
+# Restrict tools / disable tools, MCP, extensions
+omp --tools read,edit,bash
+omp --no-tools
+
+# Ephemeral session (not saved)
+omp --no-session
+
+# Cost guards (USD)
+omp --warn-cost 2 --max-cost 5
+
+# Approval mode: always-ask|always-ask-cached|write|yolo
+omp --approval-mode always-ask
+
+# Import a Claude Code session
+omp --from-claude
+
+# Isolated profile (own auth, sessions, settings)
+omp --profile work
+
+# Log in to a model provider
+omp login
+
+# List / search models
+omp models
+
+# Show provider usage limits
+omp usage
+
+# Configuration
+omp config
+omp config init-xdg
+
+# Shell completions (bash|zsh|fish)
+omp completions zsh
+
+# Check for and install updates
+omp update
+
+# Onboarding / optional dependencies
+omp setup
+
+# Join a shared /collab session
+omp join
+
+# Version
+omp --version
+
+# Files: state, sessions, settings and credentials live in ~/.omp (keep out of dotfiles)
