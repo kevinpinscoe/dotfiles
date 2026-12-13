@@ -18,7 +18,7 @@ fi
 #
 # Both tools always scan $HOME and treat these variables as additive (check-git-branch
 # since v2.0.0), so they list extra roots only. Scanned on the FLDW: $HOME +
-# /home/containers. Elsewhere on Fedora: $HOME alone.
+# /home/containers. On mac-container: $HOME + /work. Elsewhere on Fedora: $HOME alone.
 #
 # unset rather than merely skipping the export, so a value inherited from a container
 # image or a parent shell cannot leak through and reintroduce the failure.
@@ -26,6 +26,14 @@ if [ -d /home/containers ]; then
     export GITME_DIRS="$HOME:/home/containers"
     export CHECK_GIT_REPOS="/home/containers"
     export CHECK_GIT_BRANCH="/home/containers"
+elif [ -d /mac-home ] && [ -d /work ]; then
+    # mac-container (realm-test): the writable clones live in /work. ~ reaches only
+    # some of them, through symlinks nested below ~/Projects/private that the scanners
+    # do not follow, and none of /work/youtrack.kevininscoe.com, realm-test-docker and
+    # the like. Without this root, `pull` found 6 repos here instead of 17.
+    export GITME_DIRS="$HOME:/work"
+    export CHECK_GIT_REPOS="/work"
+    export CHECK_GIT_BRANCH="/work"
 else
     export GITME_DIRS="$HOME"
     unset CHECK_GIT_REPOS CHECK_GIT_BRANCH
