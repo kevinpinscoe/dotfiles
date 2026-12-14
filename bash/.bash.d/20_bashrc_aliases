@@ -8,17 +8,39 @@ alias up='cd ..'
 alias dl='cd ~/Downloads'
 unalias lastdl 2>/dev/null
 lastdl() {
-    # Print the most recently modified entry in Downloads.
+    # Print the newest completed download (KTA-120): the regular file with the
+    # latest birth time, or ctime where the filesystem records no birth time.
+    # Skips dotfiles and .part/.crdownload/.download. Same rule as `lastmv`
+    # and the Claude Code @lastdl hook. bash and zsh; GNU or BSD stat.
     # Tries $HOME/Downloads first, then /mac-home/Downloads so it works
     # natively (Fedora/macOS) and inside the mounted mac-home container.
     local d f
     for d in "$HOME/Downloads" /mac-home/Downloads; do
         [ -d "$d" ] || continue
-        f=$(ls -t "$d" 2>/dev/null | head -n 1)
+        f=$(
+            if stat -c %Z / >/dev/null 2>&1; then
+                find "$d" -mindepth 1 -maxdepth 1 -type f ! -name '.*' \
+                    -exec stat -c '%W %Z %n' {} + 2>/dev/null
+            else
+                find "$d" -mindepth 1 -maxdepth 1 -type f ! -name '.*' \
+                    -exec stat -f '%B %c %N' {} + 2>/dev/null
+            fi | awk '
+                {
+                    b = $1; c = $2; name = $0
+                    sub(/^[^ ]* [^ ]* /, "", name)
+                    if (name ~ /\.(part|crdownload|download)$/) next
+                    k = (b ~ /^[0-9]+$/ && b + 0 > 0) ? b + 0 : c + 0
+                    if (!seen || k > bk || (k == bk && c + 0 > bc)) {
+                        seen = 1; bk = k; bc = c + 0; best = name
+                    }
+                }
+                END { if (seen) print best }
+            '
+        )
         if [ -n "$f" ]; then
-            echo "$d/$f"
+            echo "$f"
         else
-            echo "lastdl: $d is empty" >&2
+            echo "lastdl: no completed downloads in $d" >&2
             return 1
         fi
         return 0
