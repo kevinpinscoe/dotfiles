@@ -3,17 +3,17 @@
 #
 # When a prompt contains the token @lastdl, print the absolute path of the
 # most recent download so Claude Code adds it to the model's context. Same
-# idea as the `lastdl` shell function in ~/.bash.d/20_bashrc_aliases, but
-# self-contained: hooks run in a non-interactive shell where that function
-# does not exist.
+# rule as the `lastdl` shell function in ~/.bash.d/20_bashrc_aliases and
+# `lastmv` in ~/private-tools (newest birth time, ctime fallback, regular
+# files only, dotfiles and partial downloads skipped), but self-contained:
+# hooks run in a non-interactive shell where that function does not exist.
 #
-# Differences from `lastdl`, on purpose:
-#   - every Downloads directory that exists is checked and the newest file
-#     wins (mac-container can have an empty ~/Downloads beside /mac-home's);
-#   - partial downloads (.part, .crdownload, .download) and dotfiles are
-#     skipped, so a half-finished download is never offered.
+# One difference from `lastdl`, on purpose: every Downloads directory that
+# exists is checked and the newest file wins (mac-container can have an
+# empty ~/Downloads beside /mac-home's).
 #
-# Portable: bash 3.2 (macOS) and GNU bash, BSD and GNU coreutils, no jq.
+# Portable: bash 3.2 (macOS) and GNU bash, BSD and GNU stat, no jq and no
+# Homebrew coreutils.
 # A prompt without @lastdl costs one string match and prints nothing.
 # This hook never blocks a prompt: every path out exits 0.
 
@@ -33,31 +33,58 @@ if ! printf '%s' "$flat" | grep -Eq '(^|[^[:alnum:]_@.-])@lastdl([^[:alnum:]_-]|
   exit 0
 fi
 
-mtime() {
-  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
-}
-
-best=""
-best_m=0
+# Selection (AI-208): the regular file with the newest birth (creation) time,
+# or its ctime where the filesystem records no birth time (stat reports 0, as
+# a /mac-home mount in mac-container can). The same rule as `lastmv` and the
+# `lastdl` shell function (KTA-120), so all three name the same file.
+# Birth time is when the file arrived; mtime can be back-dated (wget, curl -R)
+# and ctime moves on any chmod or rename. Directories never win.
+#
+# One stat call per batch of files (find -exec ... +): Downloads directories
+# hold thousands of entries and this hook has a 5-second timeout.
 searched=""
 for d in "$HOME/Downloads" /mac-home/Downloads; do
   [ -d "$d" ] || continue
   searched="$searched $d"
-  # Newest first; take the first entry that is not a partial download.
-  while IFS= read -r f; do
-    case "$f" in
-      .* | *.part | *.crdownload | *.download) continue ;;
-    esac
-    p="$d/$f"
-    [ -e "$p" ] || continue
-    m=$(mtime "$p")
-    if [ "$m" -gt "$best_m" ] 2>/dev/null; then
-      best="$p"
-      best_m="$m"
-    fi
-    break
-  done < <(ls -t "$d" 2>/dev/null)
 done
+
+best=""
+if [ -n "$searched" ]; then
+  if stat -c %Z / >/dev/null 2>&1; then
+    stat_gnu=1
+  else
+    stat_gnu=0
+  fi
+  best=$(
+    for d in "$HOME/Downloads" /mac-home/Downloads; do
+      [ -d "$d" ] || continue
+      if [ "$stat_gnu" = 1 ]; then
+        find "$d" -mindepth 1 -maxdepth 1 -type f ! -name '.*' \
+          -exec stat -c '%W %Z %n' {} + 2>/dev/null
+      else
+        find "$d" -mindepth 1 -maxdepth 1 -type f ! -name '.*' \
+          -exec stat -f '%B %c %N' {} + 2>/dev/null
+      fi
+    done | awk '
+      {
+        b = $1; c = $2; name = $0
+        sub(/^[^ ]* [^ ]* /, "", name)
+        if (name ~ /\.(part|crdownload|download)$/) next
+        k = (b ~ /^[0-9]+$/ && b + 0 > 0) ? b + 0 : c + 0
+        if (!seen || k > bk || (k == bk && c + 0 > bc)) {
+          seen = 1; bk = k; bc = c + 0; best = name
+        }
+      }
+      END { if (seen) print bk " " best }
+    '
+  )
+fi
+
+best_k=""
+if [ -n "$best" ]; then
+  best_k=${best%% *}
+  best=${best#* }
+fi
 
 if [ -z "$best" ]; then
   if [ -z "$searched" ]; then
@@ -68,10 +95,10 @@ if [ -z "$best" ]; then
   exit 0
 fi
 
-when=$(date -r "$best" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "unknown time")
-kind="file"
-[ -d "$best" ] && kind="directory"
+# best_k is epoch seconds: GNU date takes -d @N, BSD date takes -r N.
+when=$(date -d "@$best_k" '+%Y-%m-%d %H:%M' 2>/dev/null ||
+  date -r "$best_k" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "an unknown time")
 
 echo "@lastdl = $best"
-echo "(Kevin's most recent download, a $kind modified $when. Wherever his prompt says @lastdl, it means this path. Open it with Read if the request needs its contents.)"
+echo "(Kevin's most recent download, a file that arrived $when. Wherever his prompt says @lastdl, it means this path. Open it with Read if the request needs its contents.)"
 exit 0
