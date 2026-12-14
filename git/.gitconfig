@@ -12,15 +12,19 @@
 	email = kevin.inscoe@gmail.com
 	name = Kevin P. Inscoe
 	signingkey = ~/.ssh/id_ed25519_signing.pub
-# This file is shared across every host, so the gh helper cannot be a fixed path.
-# On macOS git may be invoked with a PATH that excludes /opt/homebrew/bin, so the
-# absolute Homebrew path is used there. Every other host resolves gh from PATH.
+# GitHub HTTPS credentials (KSA-279). This file is shared across every host.
+# The empty "helper =" first clears every inherited helper (osxkeychain from the
+# system gitconfig, store), so gh is the only helper git ever asks for github.com:
+# no token is written to ~/.git-credentials or the macOS keychain.
+# gh is the Parzival-brokered wrapper ~/private-tools/gh where it exists (it finds
+# the real gh itself and decides per caller), otherwise gh from PATH. A missing gh
+# or broker fails closed: git gets no credential.
 [credential "https://github.com"]
 	helper =
-	helper = "!f() { if [ \"$(uname -s)\" = Darwin ]; then /opt/homebrew/bin/gh auth git-credential \"$@\"; else gh auth git-credential \"$@\"; fi; }; f"
+	helper = "!f() { g=gh; [ -x \"$HOME/private-tools/gh\" ] && g=\"$HOME/private-tools/gh\"; \"$g\" auth git-credential \"$@\"; }; f"
 [credential "https://gist.github.com"]
 	helper =
-	helper = "!f() { if [ \"$(uname -s)\" = Darwin ]; then /opt/homebrew/bin/gh auth git-credential \"$@\"; else gh auth git-credential \"$@\"; fi; }; f"
+	helper = "!f() { g=gh; [ -x \"$HOME/private-tools/gh\" ] && g=\"$HOME/private-tools/gh\"; \"$g\" auth git-credential \"$@\"; }; f"
 [core]
 	hooksPath = ~/.config/git/hooks
 [filter "lfs"]
@@ -38,8 +42,6 @@
 	autoSetupRemote = true
 [gpg "ssh"]
 	allowedsignersfile = ~/.ssh/allowed_signers
-[credential]
-	helper = store
 [fetch]
 	prune = true
 [credential "https://git.heroku.com"]
