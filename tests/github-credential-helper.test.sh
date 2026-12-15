@@ -41,9 +41,9 @@ printf 'gh %s|GH_TOKEN=%s|GH_CONFIG_DIR=%s\n' "$*" "${GH_TOKEN:+set}" "${GH_CONF
 cat >/dev/null
 [ "$1 $2 $3" = "auth git-credential get" ] || exit 0
 case "${GH_CONFIG_DIR:-}" in
-    */parzival-[0-9]*) printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$SYN_BROKERED" ;;
+    */parzival-[0-9]*) printf 'username=x-access-token\npassword=%s\n' "$SYN_BROKERED" ;;
     *) if [ -n "${GH_TOKEN:-}" ]; then t="$GH_TOKEN"; else t="$SYN_KEYRING"; fi
-       printf 'protocol=https\nhost=github.com\nusername=kevin\npassword=%s\n' "$t" ;;
+       printf 'username=kevin\npassword=%s\n' "$t" ;;
 esac
 EOF
 # parzival: `exec --as ai ROLE -- CMD...` renders a temporary GH_CONFIG_DIR and runs CMD in it.
@@ -79,8 +79,8 @@ new_home() {
 #!/bin/sh
 printf 'wrapper %s|GH_TOKEN=%s\n' "$*" "${GH_TOKEN:+set}" >> "$LOG_WR"
 cat >/dev/null
-[ -n "${WR_FAIL:-}" ] && { printf 'protocol=https\nhost=github.com\nusername=x\npassword=SYNTHETIC-partial\n'; exit 1; }
-printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$SYN_BROKERED"
+[ -n "${WR_FAIL:-}" ] && { printf 'username=x\npassword=SYNTHETIC-partial\n'; exit 1; }
+printf 'username=x-access-token\npassword=%s\n' "$SYN_BROKERED"
 EOF
               chmod +x "$H/private-tools/gh" ;;
         none) ;;
@@ -95,10 +95,10 @@ EOF
     : > "$LOG_GH"; : > "$LOG_PZ"; : > "$LOG_WR"
 }
 
-# fill GIT [VAR=VAL ...]: `git credential fill` for github.com; sets OUT, ERR and RC.
+# fill GIT [VAR=VAL ...]: `git credential fill` for $FILL_HOST (default github.com); sets OUT, ERR, RC.
 fill() {
     local git="$1"; shift
-    OUT="$(cd "$H/work" && printf 'protocol=https\nhost=github.com\n\n' | env -i \
+    OUT="$(cd "$H/work" && printf 'protocol=https\nhost=%s\n\n' "${FILL_HOST:-github.com}" | env -i \
         HOME="$H" PATH="$STUB:/usr/bin:/bin" TMPDIR="$H/tmp" \
         GIT_CONFIG_GLOBAL="$GITCONFIG" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
         LOG_GH="$LOG_GH" LOG_PZ="$LOG_PZ" LOG_WR="$LOG_WR" \
@@ -234,6 +234,26 @@ for G in "${GITS[@]}"; do
     new_home none
     op "$G" approve FAKE_UNAME=Linux
     check "$(t '7 Linux store: passed to gh, as before')" grep -q '^gh auth git-credential store|' "$LOG_GH"
+    # gist.github.com: the same helper, exercised dynamically through git.
+    FILL_HOST=gist.github.com
+    if [[ -f "$WRAPPER_SRC" ]]; then
+        new_home real
+        fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
+        check "$(t 'gist agent: brokered PAT returned through the wrapper')" pw "$SYN_BROKERED"
+        check "$(t 'gist agent: parzival exec --as ai github-readonly')" grep -q -- 'exec --as ai github-readonly --' "$LOG_PZ"
+    else
+        skp "$(t "gist agent brokered chain: wrapper $WRAPPER_SRC not present")"
+    fi
+    new_home none
+    fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
+    check "$(t 'gist agent, wrapper missing: no credential, gh never run')" bash -c '! grep -q "^password=" <<<"$1" && [[ ! -s "$2" ]]' _ "$OUT" "$LOG_GH"
+    new_home stub
+    fill "$G" GH_TOKEN="$SYN_ENV"
+    check "$(t 'gist human: no credential, gh and wrapper never run')" bash -c '! grep -q "^password=" <<<"$1" && [[ ! -s "$2" && ! -s "$3" ]]' _ "$OUT" "$LOG_GH" "$LOG_WR"
+    new_home none
+    fill "$G" FAKE_UNAME=Linux
+    check "$(t 'gist Linux: gh from PATH answers, as before')" pw "$SYN_KEYRING"
+    unset FILL_HOST
 done
 
 printf '\n%d passed, %d failed, %d skipped (gits: %s)\n' "$pass" "$fail" "$skip" "${GITS[*]}"
