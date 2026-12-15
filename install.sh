@@ -4,14 +4,23 @@ set -euo pipefail
 # Applies dotfiles to the live system via GNU Stow (symlinks).
 # Run migrate-to-stow.sh first if you haven't already migrated.
 
-if [[ -n "$(git status --porcelain)" ]]; then
+# Resolve the repository from this script's own location, never from the
+# caller's working directory, so `bash ~/.dotfiles/install.sh` works from
+# anywhere (KTA-122). Every repository git command below uses git -C.
+DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# A failing `git status` must stop the script. Inside `[[ -n "$(...)" ]]` its
+# failure was ignored, so a non-repository looked like a clean tree.
+if ! dotfiles_status="$(git -C "$DOTFILES_DIR" status --porcelain)"; then
+  echo "ERROR: cannot read the git status of $DOTFILES_DIR." >&2
+  exit 1
+fi
+if [[ -n "$dotfiles_status" ]]; then
   echo "Working tree is dirty. Commit or stash changes first."
   exit 1
 fi
 
-git pull
-
-DOTFILES_DIR="$(cd "$(dirname "$0")" && pwd)"
+git -C "$DOTFILES_DIR" pull
 
 if ! command -v stow &>/dev/null; then
   echo "ERROR: stow not found. Install it first:" >&2
