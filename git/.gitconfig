@@ -14,17 +14,19 @@
 	signingkey = ~/.ssh/id_ed25519_signing.pub
 # GitHub HTTPS credentials (KSA-279). This file is shared across every host.
 # The empty "helper =" first clears every inherited helper (osxkeychain from the
-# system gitconfig, store), so gh is the only helper git ever asks for github.com:
-# no token is written to ~/.git-credentials or the macOS keychain.
-# gh is the Parzival-brokered wrapper ~/private-tools/gh where it exists (it finds
-# the real gh itself and decides per caller), otherwise gh from PATH. A missing gh
-# or broker fails closed: git gets no credential.
+# system gitconfig, store), so no token is written to ~/.git-credentials or the
+# macOS keychain, and nothing else is ever asked for github.com.
+# macOS (work-macbook): ~/.config/git/github-credential-helper, which fails closed.
+#   Agents get only their Parzival-brokered PAT through ~/private-tools/gh; a human
+#   gets nothing (SSH is the transport); ordinary gh is never a fallback. If that
+#   helper is missing, git gets no credential.
+# Every other host: gh from PATH, unchanged.
 [credential "https://github.com"]
 	helper =
-	helper = "!f() { g=gh; [ -x \"$HOME/private-tools/gh\" ] && g=\"$HOME/private-tools/gh\"; \"$g\" auth git-credential \"$@\"; }; f"
+	helper = "!f() { if [ \"$(uname -s)\" = Darwin ]; then \"$HOME/.config/git/github-credential-helper\" \"$@\"; else gh auth git-credential \"$@\"; fi; }; f"
 [credential "https://gist.github.com"]
 	helper =
-	helper = "!f() { g=gh; [ -x \"$HOME/private-tools/gh\" ] && g=\"$HOME/private-tools/gh\"; \"$g\" auth git-credential \"$@\"; }; f"
+	helper = "!f() { if [ \"$(uname -s)\" = Darwin ]; then \"$HOME/.config/git/github-credential-helper\" \"$@\"; else gh auth git-credential \"$@\"; fi; }; f"
 [core]
 	hooksPath = ~/.config/git/hooks
 [filter "lfs"]
