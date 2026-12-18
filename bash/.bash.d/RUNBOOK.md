@@ -301,9 +301,9 @@ again, and `zero` is the command for returning to idle.
 | Old output still in the scrollback | `echo $TMUX_PANE` must be set, and `tmux show -gv scroll-on-clear` shows the option that pushes the cleared screen into history. |
 | `reset` still relabels the tab | `whence -va reset` — a stale `~/tools/reset` means `~/tools` has not been pulled since KTA-51. |
 
-## Private session keyring per shell (`13_zsh_session_keyring`)
+## Private session keyring per shell (`13_session_keyring`)
 
-On Linux, every interactive zsh moves itself to a new, anonymous kernel session keyring with
+On Linux, every interactive zsh or bash moves itself to a new, anonymous kernel session keyring with
 possessor-only permissions (`3f000000`). Without it, every process of a desktop login and every
 pane of a tmux server share one session keyring, so a key a tool caches "for this terminal" is
 visible to all of them. With it, a key in `@s` can be used by this shell and the processes it
@@ -319,8 +319,33 @@ anything in `@s` should first check that `keyctl id @s` equals it, and not cache
 keyctl show @s                  # a "_ses" keyring of its own in each shell
 keyctl rdescribe @s             # ...;3f000000;_ses
 echo $TERM_SESSION_KEYRING      # the same serial as keyctl id @s
-bash ~/.dotfiles/tests/zsh-session-keyring.test.sh
+bash ~/.dotfiles/tests/session-keyring.test.sh
 ```
+
+### Shells, and shells that predate the hook
+
+The file is `13_session_keyring`, with neither `_zsh_` nor `_bash_` in its name, so `~/.zshrc` and
+`~/.bashrc` both source it (KTA-125; until 2026-12-18 it was `13_zsh_session_keyring`, zsh only).
+zsh invalidates the keys from a `zshexit` hook and bash from an `EXIT` trap.
+
+It acts only when an interactive shell **starts**. A shell that was already running when the hook
+was installed or changed has no private keyring, and tools that cache per terminal (such as
+`run-as-kevin.sh`, which then asks 1Password on every call) say so. Fix such a shell once:
+
+```text
+exec zsh          # in that pane; or open a new tmux window
+```
+
+Ghostty runs `tmux new-session -A -s main`, which reattaches to the existing session, so opening a
+Ghostty tab or window does **not** start a new shell; the old panes stay as they were. Refresh only
+panes used for your own work. Panes running an AI agent are left alone: an agent should not hold a
+human keyring, and `exec` would end its session.
+
+`_term_session_keyring_setup`, the function the hook calls, is also used by
+`~/private-tools/lib/human-github-preamble.sh` to give a script its own keyring when the shell it
+was started from has none. `keyctl new_session` changes the session keyring of the process that
+**runs** it (its parent), once that process returns to user space, and prints the new serial on
+stdout; it must therefore run as a direct child of the shell or script being moved.
 
 ### Failure is safe
 
@@ -335,7 +360,7 @@ or without `keyctl` (package `keyutils`), it does nothing.
 - **Processes started from the shell inherit the keyring.** Anything launched in that shell,
   including long-running or background programs, can use keys cached there.
 - **Exit clean-up is best effort.** On a normal exit or a hang-up (closing the terminal), a
-  `zshexit` hook invalidates every key in the keyring, also for background processes still holding
+  `zshexit` hook (zsh) or an `EXIT` trap (bash) invalidates every key in the keyring, also for background processes still holding
   it. A shell killed with `SIGKILL` skips that, and its surviving children keep the keys. Tools
   should still set their own key timeouts.
 - **It does not stop root**, nor a program that edits this file to change what the next shell does.
