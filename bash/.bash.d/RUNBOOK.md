@@ -358,9 +358,12 @@ git clone git@github.com:kevinpinscoe/gitme.git ~/Projects/public/gitme
 `GITME_DIRS` is set per-platform:
 
 - **Mac** — `01_bashrc_mac_env`: `export GITME_DIRS="$HOME"`
-- **Fedora** — `01_bashrc_fedora_env` (gated on `/etc/fedora-release`): `export GITME_DIRS="$HOME:/opt/containers"`
+- **Fedora** — `01_bashrc_fedora_env` (gated on `/etc/fedora-release`), chosen by which extra root exists:
+  - FLDW (`/home/containers` exists): `export GITME_DIRS="$HOME:/home/containers"`
+  - mac-container (`/mac-home` and `/work` exist): `export GITME_DIRS="$HOME:/work"`
+  - any other Fedora host: `export GITME_DIRS="$HOME"`
 
-`$HOME` covers repos scattered across many top-level directories (`tools`, `KnowledgeVault`, `.environment`, `ai`, `.dotfiles`, `skills`, `admin`, `Journal/Personal Journal`, `bookmarks/browser_bookmarks`, etc.). On Fedora, `/opt/containers` is added for the containers repo outside `$HOME`. gitme's `find` recurses from each base, so all roots are searched. The cache keeps searches fast; run `gitme --rebuild-cache` after cloning new repos.
+`$HOME` covers repos scattered across many top-level directories (`tools`, `KnowledgeVault`, `.environment`, `ai`, `.dotfiles`, `.claude/skills`, `admin`, `Journal/Personal Journal`, `bookmarks/browser_bookmarks`, etc.). On the FLDW, `/home/containers` is added for the containers repo outside `$HOME`; on mac-container, `/work` is added for the writable clones there. gitme's `find` recurses from each base, so all roots are searched. The cache keeps searches fast; run `gitme --rebuild-cache` after cloning new repos.
 
 ### Usage
 
