@@ -27,6 +27,9 @@ trap 'rm -rf "${ROOT}"' EXIT
 mkdir -p "${ROOT}/nobirth"
 cat > "${ROOT}/nobirth/stat" <<'EOF'
 #!/usr/bin/env bash
+# pipefail: keep the real stat's exit status, or the GNU/BSD probe
+# (`stat -c %Z /`) succeeds on macOS and the BSD branch is never taken (KTA-127).
+set -o pipefail
 "${REAL_STAT}" "$@" | sed -E 's/^-?[0-9]+ /0 /'
 EOF
 chmod +x "${ROOT}/nobirth/stat"
@@ -58,16 +61,30 @@ expect_pick() {   # NAME HOME BASENAME [PATH-prefix]
     if [ "${RC}" -eq 0 ] && [ "${got}" = "$2/Downloads/$3" ]; then ok "$1"; else bad "$1" "$2/Downloads/$3, exit 0" "${got:-<nothing>}, exit ${RC}"; fi
 }
 
-# 1. Birth time beats mtime and ctime.
+# 1. Birth time beats mtime and ctime: the older file gets the newer mtime and
+#    the newer ctime. Portable: nothing is back-dated (KTA-127).
 if [ "${HAS_BIRTH}" = 1 ]; then
+    h="$(fresh_home)"
+    : > "${h}/Downloads/older.txt"; tick
+    : > "${h}/Downloads/newest.txt"; tick
+    touch "${h}/Downloads/older.txt"
+    chmod 600 "${h}/Downloads/older.txt"
+    expect_pick "birth time wins over mtime and ctime" "${h}" "newest.txt"
+else
+    echo "skip - birth time wins (this filesystem records no birth times)"
+fi
+
+# 1b. A back-dated mtime (wget, curl -R) keeps its birth time. Linux only: on
+#     macOS, setting mtime earlier than the birth time moves the birth time
+#     back too (KTA-127).
+if [ "${HAS_BIRTH}" = 1 ] && [ "$(uname -s)" != Darwin ]; then
     h="$(fresh_home)"
     : > "${h}/Downloads/older.txt"; tick
     : > "${h}/Downloads/newest.txt"
     touch -t 202001010000 "${h}/Downloads/newest.txt"
-    tick; chmod 600 "${h}/Downloads/older.txt"
-    expect_pick "birth time wins over mtime and ctime" "${h}" "newest.txt"
+    expect_pick "back-dated mtime keeps its birth time" "${h}" "newest.txt"
 else
-    echo "skip - birth time wins (this filesystem records no birth times)"
+    echo "skip - back-dated mtime (macOS moves birth time back with it, or no birth times)"
 fi
 
 # 2. Directories, dotfiles and partial downloads never win.

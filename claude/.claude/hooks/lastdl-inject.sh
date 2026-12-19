@@ -14,6 +14,8 @@
 #
 # Portable: bash 3.2 (macOS) and GNU bash, BSD and GNU stat, no jq and no
 # Homebrew coreutils.
+# macOS limit (KTA-127): there, back-dating mtime (wget, curl -R) moves the
+# birth time back too, so such a download is not picked.
 # A prompt without @lastdl costs one string match and prints nothing.
 # This hook never blocks a prompt: every path out exits 0.
 
