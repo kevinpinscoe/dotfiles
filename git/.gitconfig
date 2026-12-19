@@ -17,9 +17,9 @@
 # system gitconfig, store), so no token is written to ~/.git-credentials or the
 # macOS keychain, and nothing else is ever asked for github.com.
 # macOS (work-macbook): ~/.config/git/github-credential-helper, which fails closed.
-#   Agents get only their Parzival-brokered PAT through ~/private-tools/gh; a human
-#   gets nothing (SSH is the transport); ordinary gh is never a fallback. If that
-#   helper is missing, git gets no credential.
+#   It returns no credential to anyone: agents and humans both use SSH (KSA-353,
+#   KSA-354; agents are refused with exit 1), and ordinary gh is never a fallback.
+#   If that helper is missing, git gets no credential.
 # Every other host: gh from PATH, unchanged.
 [credential "https://github.com"]
 	helper =
