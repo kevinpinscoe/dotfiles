@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Regression tests for the github.com credential helpers in git/.gitconfig (KSA-279).
+# Regression tests for the github.com credential helpers in git/.gitconfig (KSA-279, KSA-354).
 #
 #   bash tests/github-credential-helper.test.sh [WRAPPER]
 #
-# WRAPPER is the KSA-174 brokered gh wrapper to test the full chain with (default
-# ~/private-tools/gh). It is copied into a scratch HOME; without it the brokered-chain cases are
-# skipped and a stub wrapper stands in for the rest.
+# WRAPPER is the KSA-174 brokered gh wrapper (default ~/private-tools/gh). It is copied into a
+# scratch HOME to prove the Mac helper never calls it, even when it is present: since KSA-354 an
+# agent is refused directly. Without it those cases are skipped and a stub wrapper stands in.
 #
 # Every credential here is synthetic. gh, parzival and uname are stubs, so the Darwin and Linux
 # cases run on either OS. Nothing outside the scratch directory is read or written, and no real
@@ -137,62 +137,36 @@ for G in "${GITS[@]}"; do
     gv="$("$G" --version | awk '{print $3}')"
     t() { printf '[git %s] %s' "$gv" "$1"; }
 
-    # 1. Normal brokered agent authentication (full chain through the real wrapper).
-    if [[ -f "$WRAPPER_SRC" ]]; then
-        new_home real
-        fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV" GITHUB_TOKEN="$SYN_ENV"
-        check "$(t '1 agent: brokered PAT returned through the wrapper')" pw "$SYN_BROKERED"
-        check "$(t '1 agent: parzival exec --as ai github-readonly')" grep -q -- 'exec --as ai github-readonly --' "$LOG_PZ"
-        check "$(t '1 agent: gh ran inside the parzival config dir, GH_TOKEN dropped')" \
-            grep -qx 'gh auth git-credential get|GH_TOKEN=|GH_CONFIG_DIR=.*/parzival-4242' "$LOG_GH"
-        check "$(t '1 agent: the environment token was never used')" bash -c '! grep -q "$1" <<<"$2"' _ "$SYN_ENV" "$OUT"
-        check "$(t '1 agent: no human-only profile used')" bash -c '! grep -q github-kevin "$1"' _ "$LOG_PZ"
-    else
-        skp "$(t "1 agent brokered chain: wrapper $WRAPPER_SRC not present")"
-    fi
+    # 1-4. An agent is refused directly (KSA-354): no credential, git fails, and neither the
+    #      brokered wrapper (real or stub), parzival nor ordinary gh runs, whatever the wrapper's
+    #      state. Before KSA-353 the helper fetched the agent's brokered PAT through the wrapper.
+    for w in real stub none; do
+        [[ $w == real && ! -f "$WRAPPER_SRC" ]] && { skp "$(t "1 agent, real wrapper: $WRAPPER_SRC not present")"; continue; }
+        for m in CLAUDECODE CODEX_SANDBOX; do
+            new_home "$w"
+            fill "$G" "$m=1" GH_TOKEN="$SYN_ENV" GITHUB_TOKEN="$SYN_ENV"
+            check "$(t "1 agent $m, wrapper $w: no credential")" nopw
+            check "$(t "1 agent $m, wrapper $w: git fails")" test "$RC" -ne 0
+            check "$(t "1 agent $m, wrapper $w: tells the agent to use SSH")" has "$ERR" 'AI agent on this Mac; use SSH (KSA-353)'
+            check "$(t "1 agent $m, wrapper $w: wrapper, parzival and gh never run")" \
+                bash -c '[[ ! -s "$1" && ! -s "$2" && ! -s "$3" ]]' _ "$LOG_WR" "$LOG_PZ" "$LOG_GH"
+            check "$(t "1 agent $m, wrapper $w: environment token never returned")" bash -c '! grep -q "$1" <<<"$2"' _ "$SYN_ENV" "$OUT"
+        done
+    done
+    # The helper called directly, as an agent could pipe it: exit 1, nothing on stdout.
     new_home stub
-    fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
-    check "$(t '1 agent (stub wrapper): brokered answer returned')" pw "$SYN_BROKERED"
-    check "$(t '1 agent (stub wrapper): GH_TOKEN not passed to the wrapper')" grep -qx 'wrapper auth git-credential get|GH_TOKEN=' "$LOG_WR"
-    check "$(t '1 agent (stub wrapper): ordinary gh not run')" empty "$LOG_GH"
+    hout="$(printf 'protocol=https\nhost=github.com\n\n' | env -i HOME="$H" PATH="$STUB:/usr/bin:/bin" \
+        LOG_WR="$LOG_WR" CLAUDECODE=1 "$H/.config/git/github-credential-helper" get 2>/dev/null)"; hrc=$?
+    check "$(t '1 agent, helper piped directly: exit non-zero')" test "$hrc" -ne 0
+    check "$(t '1 agent, helper piped directly: no stdout')" test -z "$hout"
+    check "$(t '1 agent, helper piped directly: wrapper never run')" empty "$LOG_WR"
 
-    # 2. Missing brokered wrapper.
+    # 2. Helper itself not installed (dotfiles not re-stowed): still no credential.
     new_home none
-    fill "$G" CLAUDECODE=1
-    check "$(t '2 wrapper missing: git gets no credential')" nopw
-    check "$(t '2 wrapper missing: git fails')" test "$RC" -ne 0
-    check "$(t '2 wrapper missing: fail-closed message')" has "$ERR" 'missing or not executable'
-    # 2b. helper itself not installed (dotfiles not re-stowed).
     rm "$H/.config/git/github-credential-helper"
     fill "$G" CLAUDECODE=1
     check "$(t '2 helper not installed: git gets no credential')" nopw
     check "$(t '2 helper not installed: ordinary gh not run')" empty "$LOG_GH"
-
-    # 3. Brokered wrapper failure.
-    if [[ -f "$WRAPPER_SRC" ]]; then
-        new_home real
-        fill "$G" CLAUDECODE=1 PZ_FAIL=1
-        check "$(t '3 parzival fails: git gets no credential')" nopw
-        check "$(t '3 parzival fails: git fails')" test "$RC" -ne 0
-        check "$(t '3 parzival fails: ordinary gh not run outside the broker')" \
-            bash -c '! grep -v "GH_CONFIG_DIR=.*/parzival-" "$1" | grep -q .' _ "$LOG_GH"
-    else
-        skp "$(t "3 parzival failure through the real wrapper: wrapper not present")"
-    fi
-    new_home stub
-    fill "$G" CLAUDECODE=1 WR_FAIL=1
-    check "$(t '3 wrapper fails after partial output: nothing reaches git')" nopw
-    check "$(t '3 wrapper fails: fail-closed message')" has "$ERR" 'brokered wrapper failed'
-
-    # 4. Ordinary gh on PATH, brokered wrapper unavailable (missing and not executable).
-    new_home none
-    fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
-    check "$(t '4 wrapper missing, gh on PATH: no credential')" nopw
-    check "$(t '4 wrapper missing, gh on PATH: gh never run')" empty "$LOG_GH"
-    new_home stub; chmod -x "$H/private-tools/gh"
-    fill "$G" CLAUDECODE=1
-    check "$(t '4 wrapper not executable, gh on PATH: no credential')" nopw
-    check "$(t '4 wrapper not executable, gh on PATH: gh never run')" empty "$LOG_GH"
 
     # 5. Environment and keyring credentials are never a fallback on the Mac.
     new_home stub
@@ -236,17 +210,10 @@ for G in "${GITS[@]}"; do
     check "$(t '7 Linux store: passed to gh, as before')" grep -q '^gh auth git-credential store|' "$LOG_GH"
     # gist.github.com: the same helper, exercised dynamically through git.
     FILL_HOST=gist.github.com
-    if [[ -f "$WRAPPER_SRC" ]]; then
-        new_home real
-        fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
-        check "$(t 'gist agent: brokered PAT returned through the wrapper')" pw "$SYN_BROKERED"
-        check "$(t 'gist agent: parzival exec --as ai github-readonly')" grep -q -- 'exec --as ai github-readonly --' "$LOG_PZ"
-    else
-        skp "$(t "gist agent brokered chain: wrapper $WRAPPER_SRC not present")"
-    fi
-    new_home none
+    new_home stub
     fill "$G" CLAUDECODE=1 GH_TOKEN="$SYN_ENV"
-    check "$(t 'gist agent, wrapper missing: no credential, gh never run')" bash -c '! grep -q "^password=" <<<"$1" && [[ ! -s "$2" ]]' _ "$OUT" "$LOG_GH"
+    check "$(t 'gist agent: no credential, wrapper and gh never run')" bash -c '! grep -q "^password=" <<<"$1" && [[ ! -s "$2" && ! -s "$3" ]]' _ "$OUT" "$LOG_GH" "$LOG_WR"
+    check "$(t 'gist agent: tells the agent to use SSH')" has "$ERR" 'use SSH (KSA-353)'
     new_home stub
     fill "$G" GH_TOKEN="$SYN_ENV"
     check "$(t 'gist human: no credential, gh and wrapper never run')" bash -c '! grep -q "^password=" <<<"$1" && [[ ! -s "$2" && ! -s "$3" ]]' _ "$OUT" "$LOG_GH" "$LOG_WR"
