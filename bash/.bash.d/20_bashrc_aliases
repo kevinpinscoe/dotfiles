@@ -12,6 +12,8 @@ lastdl() {
     # latest birth time, or ctime where the filesystem records no birth time.
     # Skips dotfiles and .part/.crdownload/.download. Same rule as `lastmv`
     # and the Claude Code @lastdl hook. bash and zsh; GNU or BSD stat.
+    # macOS limit (KTA-127): back-dating mtime (wget, curl -R) moves the
+    # birth time back too there, so such a download is not picked.
     # Tries $HOME/Downloads first, then /mac-home/Downloads so it works
     # natively (Fedora/macOS) and inside the mounted mac-home container.
     local d f
