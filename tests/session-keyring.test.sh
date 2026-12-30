@@ -6,12 +6,22 @@
 # zsh and bash. Each case starts real shells; nothing outside them is changed. Every key a case
 # creates lives in a throwaway session keyring and holds a fake value.
 #   bash tests/session-keyring.test.sh
+# The suite runs in its own throwaway session keyring, so the caller's keyring is never touched.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="${HOOK:-$here/../bash/.bash.d/13_session_keyring}"
 [[ $(uname -s) == Linux ]] || { echo "SKIP: Linux only"; exit 0; }
 command -v zsh >/dev/null && command -v keyctl >/dev/null || { echo "SKIP: needs zsh and keyctl"; exit 0; }
 keyctl id @s >/dev/null 2>&1 || { echo "SKIP: no kernel keyring support here"; exit 0; }
+# Run in a throwaway session keyring of its own, with no inherited TERM_SESSION_KEYRING (KHC-244).
+# Started from a terminal pane, the suite would otherwise run in that pane's private keyring, and a
+# broken hook under test could add keys to it or invalidate the keys it holds. keyctl's "Joined
+# session keyring" notice goes to /dev/null; the suite's own stderr is kept on fd 3.
+if [[ -z ${SESSION_KEYRING_TEST_ISOLATED-} ]]; then
+  exec 3>&2
+  exec env -u TERM_SESSION_KEYRING SESSION_KEYRING_TEST_ISOLATED=1 \
+    keyctl session - bash -c 'exec 2>&3 3>&-; exec bash "$0" "$@"' "${BASH_SOURCE[0]}" "$@" 2>/dev/null
+fi
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
 check() { if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1 (want '$2', got '$3')"; fi; }
@@ -36,8 +46,17 @@ for sh in zsh bash; do
   a=$(si 'keyctl id @s'); b=$(si 'keyctl id @s')
   check "$sh: two shells (sibling terminals) get different keyrings" yes "$([[ $a != "$b" ]] && echo yes || echo no)"
 
+  # Inheritance, both ways (KHC-244). The caller may be a terminal pane that already exports its own
+  # valid TERM_SESSION_KEYRING, so each case sets the variable itself rather than inheriting it.
+  out=$(TERM_SESSION_KEYRING=$parent si 'echo "$TERM_SESSION_KEYRING $(keyctl id @s)"')
+  read -r var ring <<<"$out"
+  check "$sh interactive: an inherited valid TERM_SESSION_KEYRING is replaced by its own" yes \
+    "$([[ $var =~ ^[0-9]+$ && $var == "$ring" && $var != "$parent" ]] && echo yes || echo no)"
+
   check "$sh non-interactive: hook does nothing" "unset $parent" \
-    "$("${noninter[@]}" "source '$HOOK'; echo \"\${TERM_SESSION_KEYRING-unset} \$(keyctl id @s)\"")"
+    "$(env -u TERM_SESSION_KEYRING "${noninter[@]}" "source '$HOOK'; echo \"\${TERM_SESSION_KEYRING-unset} \$(keyctl id @s)\"")"
+  check "$sh non-interactive: an inherited TERM_SESSION_KEYRING is left as it is" "$parent $parent" \
+    "$(TERM_SESSION_KEYRING=$parent "${noninter[@]}" "source '$HOOK'; echo \"\${TERM_SESSION_KEYRING-unset} \$(keyctl id @s)\"")"
 
   # A fresh shell in a real pty, as a new tmux pane or a refreshed one (`exec zsh`) starts.
   out=$(script -qec "$ishell \"source '$HOOK'; echo PTY \\\$TERM_SESSION_KEYRING \\\$(keyctl id @s)\"" /dev/null 2>/dev/null | tr -d '\r' | grep '^PTY')
